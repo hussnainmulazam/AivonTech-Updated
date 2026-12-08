@@ -5,12 +5,12 @@ import os
 
 from agents import (
     Agent,
-    AsyncOpenAI,
     OpenAIChatCompletionsModel,
     Runner,
     function_tool,
     set_tracing_disabled,
 )
+from openai import AsyncOpenAI
 from sqlmodel import Session, select
 
 from app.core.config import get_settings
