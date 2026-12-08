@@ -2,9 +2,10 @@
 
 from functools import lru_cache
 import json
+import os
 from typing import Any, Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -121,6 +122,29 @@ class Settings(BaseSettings):
         if isinstance(value, str) and not value.strip():
             return None
         return value
+
+    @model_validator(mode="after")
+    def apply_vercel_defaults(self) -> "Settings":
+        """Ensure deployed Vercel instances use production origins, HTTPS cookies, and OAuth callback."""
+        if not (os.getenv("VERCEL") or os.getenv("VERCEL_ENV")):
+            return self
+
+        vercel_frontend = "https://aivontechfrontend.vercel.app"
+        vercel_backend = "https://aivontechbackend.vercel.app"
+
+        if not self.FRONTEND_URL or "localhost" in self.FRONTEND_URL or "127.0.0.1" in self.FRONTEND_URL:
+            self.FRONTEND_URL = vercel_frontend
+        if not self.BACKEND_URL or "localhost" in self.BACKEND_URL or "127.0.0.1" in self.BACKEND_URL:
+            self.BACKEND_URL = vercel_backend
+
+        for origin in (self.FRONTEND_URL.rstrip("/"), vercel_frontend, vercel_backend):
+            if origin and origin not in self.CORS_ORIGINS:
+                self.CORS_ORIGINS.append(origin)
+
+        self.COOKIE_SECURE = True
+        if not self.GOOGLE_REDIRECT_URI or "localhost" in self.GOOGLE_REDIRECT_URI or "127.0.0.1" in self.GOOGLE_REDIRECT_URI:
+            self.GOOGLE_REDIRECT_URI = f"{self.FRONTEND_URL.rstrip('/')}{self.API_V1_PREFIX}/auth/google/callback"
+        return self
 
     @property
     def sqlalchemy_database_url(self) -> str:

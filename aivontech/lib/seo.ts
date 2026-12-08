@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 
-export const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL ?? "https://aivontech.com").replace(/\/$/, "");
+export const SITE_URL = (
+  process.env.NEXT_PUBLIC_SITE_URL || "https://aivontechfrontend.vercel.app"
+).replace(/\/$/, "");
 
 const TOP_5_TRENDING_KEYWORDS = [
   "Agentic AI Enterprise Solutions",

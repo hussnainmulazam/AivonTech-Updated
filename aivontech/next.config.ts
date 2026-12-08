@@ -1,6 +1,10 @@
 import type { NextConfig } from "next";
 
-const backendApiUrl = (process.env.BACKEND_API_URL || "http://127.0.0.1:8000").replace(/\/$/, "");
+const defaultBackendUrl = process.env.VERCEL
+  ? "https://aivontechbackend.vercel.app"
+  : "http://127.0.0.1:8000";
+
+const backendApiUrl = (process.env.BACKEND_API_URL || defaultBackendUrl).replace(/\/$/, "");
 
 const nextConfig: NextConfig = {
   async rewrites() {

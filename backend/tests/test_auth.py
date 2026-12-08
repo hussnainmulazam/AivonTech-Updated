@@ -364,3 +364,23 @@ def test_admin_login_rate_limit_and_generic_errors(client: TestClient, admin_use
     )
     assert locked.status_code == 429
 
+
+def test_vercel_settings_override_localhost_defaults(monkeypatch: pytest.MonkeyPatch):
+    from app.core.config import get_settings
+
+    monkeypatch.setenv("VERCEL", "1")
+    monkeypatch.setenv("FRONTEND_URL", "http://localhost:3000")
+    monkeypatch.setenv("BACKEND_URL", "http://localhost:8000")
+    monkeypatch.setenv("GOOGLE_REDIRECT_URI", "http://localhost:8000")
+    monkeypatch.setenv("COOKIE_SECURE", "false")
+    get_settings.cache_clear()
+
+    cfg = get_settings()
+    assert cfg.FRONTEND_URL == "https://aivontechfrontend.vercel.app"
+    assert cfg.BACKEND_URL == "https://aivontechbackend.vercel.app"
+    assert cfg.GOOGLE_REDIRECT_URI == "https://aivontechfrontend.vercel.app/api/v1/auth/google/callback"
+    assert cfg.COOKIE_SECURE is True
+    assert "https://aivontechfrontend.vercel.app" in cfg.CORS_ORIGINS
+    get_settings.cache_clear()
+
+
