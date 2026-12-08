@@ -289,7 +289,8 @@ export const api = {
         body: JSON.stringify(payload),
         skipAuthRefresh: true,
       }),
-    googleLoginUrl: () => `${API_BASE}/auth/google/login`,
+    googleLoginUrl: () =>
+      process.env.NEXT_PUBLIC_GOOGLE_AUTH_URL || `${API_BASE}/auth/google/login`,
   },
   users: {
     updateMe: (payload: { name?: string; avatar_url?: string }) =>

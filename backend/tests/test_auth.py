@@ -378,9 +378,58 @@ def test_vercel_settings_override_localhost_defaults(monkeypatch: pytest.MonkeyP
     cfg = get_settings()
     assert cfg.FRONTEND_URL == "https://aivontechfrontend.vercel.app"
     assert cfg.BACKEND_URL == "https://aivontechbackend.vercel.app"
-    assert cfg.GOOGLE_REDIRECT_URI == "https://aivontechfrontend.vercel.app/api/v1/auth/google/callback"
+    assert cfg.GOOGLE_REDIRECT_URI == "https://aivontechbackend.vercel.app/api/v1/auth/google/callback"
     assert cfg.COOKIE_SECURE is True
     assert "https://aivontechfrontend.vercel.app" in cfg.CORS_ORIGINS
+    get_settings.cache_clear()
+
+
+def test_cross_origin_oauth_handoff_exchange(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from app.core.config import get_settings
+
+    monkeypatch.setenv("FRONTEND_URL", "https://aivontechfrontend.vercel.app")
+    monkeypatch.setenv("BACKEND_URL", "https://aivontechbackend.vercel.app")
+    monkeypatch.setenv(
+        "GOOGLE_REDIRECT_URI",
+        "https://aivontechbackend.vercel.app/api/v1/auth/google/callback",
+    )
+    monkeypatch.setenv("COOKIE_SECURE", "false")
+    get_settings.cache_clear()
+
+    class FakeGoogleVercelClient:
+        async def authorize_access_token(self, request):
+            return {
+                "access_token": "fake-vercel-token",
+                "userinfo": {
+                    "sub": "google-sub-vercel-1",
+                    "email": "vercel.oauth@example.com",
+                    "email_verified": True,
+                    "name": "Vercel OAuth User",
+                },
+            }
+
+    monkeypatch.setattr("app.api.v1.auth.get_oauth_client", lambda provider: FakeGoogleVercelClient())
+
+    cb_res = client.get("/api/v1/auth/google/callback", follow_redirects=False)
+    assert cb_res.status_code == 302
+    loc = cb_res.headers["location"]
+    assert loc.startswith("https://aivontechfrontend.vercel.app/api/v1/auth/oauth/exchange?code=")
+    assert "aivontech_access_token" not in cb_res.cookies
+
+    handoff_path = "/api/v1/auth/oauth/exchange?" + loc.split("?", 1)[1]
+    ex_res = client.get(handoff_path, follow_redirects=False)
+    assert ex_res.status_code == 302
+    assert ex_res.headers["location"] == "https://aivontechfrontend.vercel.app/dashboard"
+    assert "aivontech_access_token" in client.cookies
+    assert "aivontech_refresh_token" in client.cookies
+
+    # Token is single-use; replaying fails cleanly back to /login?error=...
+    replay_res = client.get(handoff_path, follow_redirects=False)
+    assert replay_res.status_code == 302
+    assert replay_res.headers["location"] == "https://aivontechfrontend.vercel.app/login?error=oauth_authentication_failed"
     get_settings.cache_clear()
 
 

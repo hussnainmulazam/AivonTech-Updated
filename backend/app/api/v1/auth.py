@@ -1,9 +1,9 @@
 """Authentication router: email/password, rotating refresh cookies, OAuth, and verification."""
 
 import logging
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import RedirectResponse
 from sqlmodel import Session, select
 
@@ -368,6 +368,49 @@ async def handle_oauth_callback(
         )
     except Exception as exc:  # noqa: BLE001
         logger.warning("OAuth callback failed for provider=%s: %s", provider, exc)
+        return RedirectResponse(
+            url=f"{frontend_base}/login?error=oauth_authentication_failed",
+            status_code=status.HTTP_302_FOUND,
+        )
+
+    callback_uri = get_provider_redirect_uri(provider)
+    frontend_host = (urlparse(frontend_base).hostname or "").lower()
+    callback_host = (urlparse(callback_uri).hostname or "").lower()
+
+    if frontend_host and callback_host and frontend_host != callback_host:
+        handoff_code = create_verification_token(
+            session,
+            user=user,
+            purpose="oauth_handoff",
+            expires_minutes=2,
+        )
+        return RedirectResponse(
+            url=f"{frontend_base}{settings.API_V1_PREFIX}/auth/oauth/exchange?code={quote(handoff_code)}",
+            status_code=status.HTTP_302_FOUND,
+        )
+
+    user_agent, ip = _client_meta(request)
+    access_token, refresh_token, _ = create_session_tokens(
+        session, user=user, user_agent=user_agent, ip_address=ip
+    )
+    redirect_response = RedirectResponse(url=f"{frontend_base}/dashboard", status_code=status.HTTP_302_FOUND)
+    set_auth_cookies(redirect_response, access_token=access_token, refresh_token=refresh_token)
+    return redirect_response
+
+
+@router.get("/oauth/exchange")
+@limiter.limit("20/minute")
+def exchange_oauth_handoff(
+    request: Request,
+    code: str = Query(min_length=16, max_length=256),
+    session: Session = Depends(get_session),
+):
+    """Exchange a single-use OAuth handoff token on the frontend domain to set first-party cookies."""
+    settings = get_settings()
+    frontend_base = settings.FRONTEND_URL.rstrip("/")
+    try:
+        user = consume_verification_token(session, raw_token=code, purpose="oauth_handoff")
+    except HTTPException:
         return RedirectResponse(
             url=f"{frontend_base}/login?error=oauth_authentication_failed",
             status_code=status.HTTP_302_FOUND,

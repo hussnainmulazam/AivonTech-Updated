@@ -3,7 +3,14 @@
 import logging
 import os
 
-from agents import Agent, Runner, function_tool
+from agents import (
+    Agent,
+    AsyncOpenAI,
+    OpenAIChatCompletionsModel,
+    Runner,
+    function_tool,
+    set_tracing_disabled,
+)
 from sqlmodel import Session, select
 
 from app.core.config import get_settings
@@ -62,11 +69,16 @@ async def generate_sentinel_reply(
             seen_paths.add(item.chunk.path)
             sources.append({"title": item.chunk.title, "path": item.chunk.path})
 
-    if not settings.OPENAI_API_KEY:
+    llm_api_key = settings.effective_llm_api_key
+    if not llm_api_key:
         return _synthesize_grounded_fallback(user_message, retrieved), sources
 
-    # Ensure OpenAI Agents SDK sees the configured API key from Settings/.env
-    os.environ.setdefault("OPENAI_API_KEY", settings.OPENAI_API_KEY)
+    base_url = settings.effective_llm_base_url
+    if base_url:
+        # Non-OpenAI providers (e.g., Groq) use Chat Completions and should not export traces to OpenAI
+        set_tracing_disabled(True)
+    else:
+        os.environ.setdefault("OPENAI_API_KEY", llm_api_key)
 
     @function_tool
     async def search_company_knowledge(query: str) -> str:
@@ -95,8 +107,9 @@ async def generate_sentinel_reply(
         )
 
     @function_tool
-    def get_pricing_and_contact() -> str:
+    def get_pricing_and_contact(topic: str = "all") -> str:
         """Return AIvontech's verified enterprise pricing tiers and contact channels."""
+        _ = topic
         return (
             "Engagement Models (/pricing): MVP & Sprint Build (Custom fixed milestone), "
             "AI & Full-Stack Growth (Scoped by deliverables), Dedicated Partner (Monthly retainer). "
@@ -105,10 +118,19 @@ async def generate_sentinel_reply(
             "Address: Depalpur, Okara, Pakistan (24-hour direct response)."
         )
 
+    agent_model: str | OpenAIChatCompletionsModel = settings.OPENAI_MODEL
+    llm_client: AsyncOpenAI | None = None
+    if base_url:
+        llm_client = AsyncOpenAI(api_key=llm_api_key, base_url=base_url, timeout=25.0)
+        agent_model = OpenAIChatCompletionsModel(
+            model=settings.OPENAI_MODEL,
+            openai_client=llm_client,
+        )
+
     sentinel_agent = Agent(
         name="AIvontech Sentinel",
         instructions=_SENTINEL_INSTRUCTIONS,
-        model=settings.OPENAI_MODEL,
+        model=agent_model,
         tools=[search_company_knowledge, get_live_open_positions, get_pricing_and_contact],
     )
 
@@ -131,5 +153,8 @@ async def generate_sentinel_reply(
             return output_text, sources
     except Exception as exc:  # noqa: BLE001
         logger.warning("OpenAI Agents SDK run failed; falling back to grounded RAG summary: %s", exc)
+    finally:
+        if llm_client is not None:
+            await llm_client.close()
 
     return _synthesize_grounded_fallback(user_message, retrieved), sources

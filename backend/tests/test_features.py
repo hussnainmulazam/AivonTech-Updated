@@ -187,6 +187,23 @@ def test_chat_sentinel_session_and_messages(client: TestClient, monkeypatch: pyt
     assert r_sdk.status_code == 200
     assert "AIvontech Sentinel SDK response" in r_sdk.json()["reply"]["text"]
 
+    # 3. Groq API key (GROKAI_API_KEY) uses OpenAIChatCompletionsModel with api.groq.com
+    monkeypatch.setenv("OPENAI_API_KEY", "")
+    monkeypatch.setenv("GROKAI_API_KEY", "gsk_mock_groq_key_123456")
+    monkeypatch.setenv("OPENAI_MODEL", "openai/gpt-oss-120b")
+    get_settings.cache_clear()
+
+    async def fake_groq_run(agent, input: str):
+        assert getattr(agent.model, "model", None) == "openai/gpt-oss-120b"
+        assert "groq.com" in str(agent.model._client.base_url)
+        return SimpleNamespace(final_output="Groq Sentinel response grounded in /about.")
+
+    monkeypatch.setattr("app.services.chat_service.Runner.run", fake_groq_run)
+    r_groq = client.post("/api/v1/chat/messages", json={"message": "What does AIvontech build?"})
+    assert r_groq.status_code == 200
+    assert "Groq Sentinel response" in r_groq.json()["reply"]["text"]
+    get_settings.cache_clear()
+
 
 async def _none_async():
     return None

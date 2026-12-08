@@ -196,16 +196,19 @@ npm run lint
 
 - **Frontend:** https://aivontechfrontend.vercel.app/
 - **Backend API:** https://aivontechbackend.vercel.app/
-- **Google Auth (Frontend Same-Origin Flow):** `https://aivontechfrontend.vercel.app/api/v1/auth/google/login`
-- **Google OAuth Redirect URI (Primary):** `https://aivontechfrontend.vercel.app/api/v1/auth/google/callback`
-
-Add these to **Google Cloud Console -> APIs & Services -> Credentials**:
-- **Authorized JavaScript origins:** `https://aivontechfrontend.vercel.app`, `https://aivontechbackend.vercel.app`, `http://localhost:3000`
-- **Authorized redirect URIs:** `https://aivontechfrontend.vercel.app/api/v1/auth/google/callback`, `https://aivontechbackend.vercel.app/api/v1/auth/google/callback`, `http://localhost:8000`, `http://localhost:3000/api/v1/auth/google/callback`
+- **Google Auth Login URL (Vercel):** `https://aivontechbackend.vercel.app/api/v1/auth/google/login` *(with one-time handoff back to `https://aivontechfrontend.vercel.app/api/v1/auth/oauth/exchange`)*
+- **Google OAuth Redirect URIs (Google Cloud Console):**
+  - `https://aivontechbackend.vercel.app/api/v1/auth/google/callback`
+  - `http://localhost:3000/api/v1/auth/google/callback`
+  - `http://localhost:8000`
+- **Authorized JavaScript origins:**
+  - `https://aivontechfrontend.vercel.app`
+  - `https://aivontechbackend.vercel.app`
+  - `http://localhost:3000`
 
 In Vercel Project Environment Variables:
 - **Frontend (`aivontech`):** `BACKEND_API_URL=https://aivontechbackend.vercel.app`, `NEXT_PUBLIC_SITE_URL=https://aivontechfrontend.vercel.app`
-- **Backend (`backend`):** `FRONTEND_URL=https://aivontechfrontend.vercel.app`, `BACKEND_URL=https://aivontechbackend.vercel.app`, `CORS_ORIGINS=["https://aivontechfrontend.vercel.app","https://aivontechbackend.vercel.app"]`, `COOKIE_SECURE=true`, `GOOGLE_REDIRECT_URI=https://aivontechfrontend.vercel.app/api/v1/auth/google/callback`
+- **Backend (`backend`):** `FRONTEND_URL=https://aivontechfrontend.vercel.app`, `BACKEND_URL=https://aivontechbackend.vercel.app`, `CORS_ORIGINS=["https://aivontechfrontend.vercel.app","https://aivontechbackend.vercel.app"]`, `COOKIE_SECURE=true`, `GOOGLE_REDIRECT_URI=https://aivontechbackend.vercel.app/api/v1/auth/google/callback`, plus `OPENAI_API_KEY` or `GROKAI_API_KEY` + `OPENAI_MODEL` for AI Sentinel chat
 
 ---
 

@@ -290,9 +290,9 @@ def build_live_job_chunks(session: Session | None) -> list[KnowledgeChunk]:
 
 
 async def _fetch_embeddings(texts: list[str]) -> list[list[float]] | None:
-    """Fetch OpenAI embeddings when OPENAI_API_KEY is configured."""
+    """Fetch OpenAI embeddings when a real OpenAI API key is configured."""
     settings = get_settings()
-    if not settings.OPENAI_API_KEY:
+    if not settings.OPENAI_API_KEY or settings.OPENAI_API_KEY.startswith("gsk_"):
         return None
 
     try:
@@ -327,9 +327,9 @@ async def retrieve_relevant_chunks(
     all_chunks: list[KnowledgeChunk] = list(STATIC_COMPANY_CHUNKS) + build_live_job_chunks(session)
     query_tokens = _tokenize(query)
 
-    # Optional vector semantic boost when OPENAI_API_KEY is present
+    # Optional vector semantic boost when an OpenAI embedding key is present
     query_vec: list[float] | None = None
-    if settings.OPENAI_API_KEY:
+    if settings.OPENAI_API_KEY and not settings.OPENAI_API_KEY.startswith("gsk_"):
         missing_chunks = [c for c in all_chunks if c.id not in _embedding_cache]
         inputs = [query] + [f"{c.title}\n{c.content}" for c in missing_chunks]
         embeddings = await _fetch_embeddings(inputs)

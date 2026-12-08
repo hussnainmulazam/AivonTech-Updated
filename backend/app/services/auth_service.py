@@ -264,11 +264,18 @@ def revoke_refresh_token(session: Session, *, raw_refresh_token: str | None) -> 
         session.commit()
 
 
-def create_verification_token(session: Session, *, user: User, purpose: str) -> str:
-    """Create a 1-hour single-use hashed verification/reset token and return raw token."""
+def create_verification_token(
+    session: Session,
+    *,
+    user: User,
+    purpose: str,
+    expires_minutes: int | None = None,
+) -> str:
+    """Create a single-use hashed verification/reset/handoff token and return raw token."""
     settings = get_settings()
     raw_token = generate_opaque_token(32)
     now = utcnow()
+    ttl_minutes = expires_minutes if expires_minutes is not None else settings.VERIFICATION_TOKEN_EXPIRE_MINUTES
 
     # Invalidate prior unused tokens of the same purpose for this user
     existing_tokens = session.exec(
@@ -286,7 +293,7 @@ def create_verification_token(session: Session, *, user: User, purpose: str) -> 
         user_id=user.id,
         purpose=purpose,
         token_hash=hash_token(raw_token),
-        expires_at=now + timedelta(minutes=settings.VERIFICATION_TOKEN_EXPIRE_MINUTES),
+        expires_at=now + timedelta(minutes=ttl_minutes),
     )
     session.add(vt)
     session.commit()

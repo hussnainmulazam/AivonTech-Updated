@@ -95,8 +95,11 @@ class Settings(BaseSettings):
     UPLOAD_DIR: str = "uploads"
     MAX_RESUME_SIZE_BYTES: int = 5 * 1024 * 1024  # 5 MB
 
-    # OpenAI Agents SDK + RAG settings
+    # OpenAI Agents SDK + Groq / OpenAI-compatible RAG settings
     OPENAI_API_KEY: str = ""
+    GROKAI_API_KEY: str = ""
+    GROQ_API_KEY: str = ""
+    LLM_BASE_URL: str = ""
     OPENAI_MODEL: str = "gpt-4o-mini"
     OPENAI_EMBEDDING_MODEL: str = "text-embedding-3-small"
     RAG_TOP_K: int = 4
@@ -143,7 +146,7 @@ class Settings(BaseSettings):
 
         self.COOKIE_SECURE = True
         if not self.GOOGLE_REDIRECT_URI or "localhost" in self.GOOGLE_REDIRECT_URI or "127.0.0.1" in self.GOOGLE_REDIRECT_URI:
-            self.GOOGLE_REDIRECT_URI = f"{self.FRONTEND_URL.rstrip('/')}{self.API_V1_PREFIX}/auth/google/callback"
+            self.GOOGLE_REDIRECT_URI = f"{self.BACKEND_URL.rstrip('/')}{self.API_V1_PREFIX}/auth/google/callback"
         return self
 
     @property
@@ -154,6 +157,28 @@ class Settings(BaseSettings):
     @property
     def is_production(self) -> bool:
         return self.ENVIRONMENT == "production"
+
+    @property
+    def effective_llm_api_key(self) -> str:
+        """Return configured OpenAI or Groq API key."""
+        return (self.OPENAI_API_KEY or self.GROQ_API_KEY or self.GROKAI_API_KEY).strip()
+
+    @property
+    def is_groq_key(self) -> bool:
+        """Return True when the configured API key targets Groq's OpenAI-compatible API."""
+        key = self.effective_llm_api_key
+        return key.startswith("gsk_") or (
+            not self.OPENAI_API_KEY.strip() and bool((self.GROQ_API_KEY or self.GROKAI_API_KEY).strip())
+        )
+
+    @property
+    def effective_llm_base_url(self) -> str | None:
+        """Return base URL for non-OpenAI compatible LLM endpoints (e.g. Groq)."""
+        if self.LLM_BASE_URL.strip():
+            return self.LLM_BASE_URL.strip().rstrip("/")
+        if self.is_groq_key:
+            return "https://api.groq.com/openai/v1"
+        return None
 
 
 @lru_cache
