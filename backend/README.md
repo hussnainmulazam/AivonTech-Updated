@@ -150,7 +150,4 @@ Tests run hermetically against an isolated in-memory SQLite database (`tests/con
   ```
   The container entrypoint runs `alembic upgrade head` automatically before starting `uvicorn`.
 - **Resume Storage:** Resumes are stored on disk under `UPLOAD_DIR` (`uploads/resumes`). In multi-instance or ephemeral container deployments, mount a persistent volume or swap `app/services/storage.py` to S3/R2.
-- **Admin Promotion:** Newly registered accounts default to `role="user"`. Promote an initial admin directly in Neon SQL Editor:
-  ```sql
-  UPDATE users SET role = 'admin', is_verified = true WHERE email = 'you@aivontech.com';
-  ```
+- **Admin Seeding & Role Governance:** Newly registered public accounts always default to `role="user"` (`POST /api/v1/auth/signup` rejects supplied roles). Seed or reset the initial admin from `ADMIN_EMAIL` and `ADMIN_PASSWORD` in `.env` using `scripts/seed_admin.py` (or `cd ../aivontech && npm run seed:admin`; pass `--force` to update an existing account and re-enable `must_change_password=True`). Existing admins can promote/demote other users via `PATCH /api/v1/users/{user_id}/role`.
