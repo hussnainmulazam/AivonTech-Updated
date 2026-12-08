@@ -411,11 +411,11 @@ export default function DashboardPage() {
                           }}
                           className="rounded-lg border border-slate-200 px-2 py-1 text-xs font-semibold"
                         >
-                          <option value="submitted">submitted</option>
-                          <option value="reviewing">reviewing</option>
-                          <option value="interview">interview</option>
-                          <option value="rejected">rejected</option>
-                          <option value="offered">offered</option>
+                          <option value="pending">Pending</option>
+                          <option value="reviewed">Reviewed</option>
+                          <option value="shortlisted">Shortlisted</option>
+                          <option value="rejected">Rejected</option>
+                          <option value="hired">Hired</option>
                         </select>
                       </div>
                       <a

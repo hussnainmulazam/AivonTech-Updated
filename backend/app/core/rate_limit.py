@@ -97,14 +97,20 @@ limiter = Limiter(
 
 async def rate_limit_exceeded_handler(request: Request, exc: RateLimitExceeded) -> JSONResponse:
     """Return consistent JSON error structure on HTTP 429."""
+    msg = "Too many requests. Please slow down and try again shortly."
+    details = str(exc.detail) if exc.detail else None
     return JSONResponse(
         status_code=429,
         content={
+            "success": False,
+            "message": msg,
+            "data": None,
+            "errors": details,
             "error": {
                 "code": "rate_limit_exceeded",
-                "message": "Too many requests. Please slow down and try again shortly.",
-                "details": str(exc.detail) if exc.detail else None,
-            }
+                "message": msg,
+                "details": details,
+            },
         },
         headers={"Retry-After": "60"},
     )

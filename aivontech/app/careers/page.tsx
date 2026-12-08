@@ -1,17 +1,17 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { AnimatedSection } from "@/components/animated-section";
 import { HeroHighlight, Highlight } from "@/components/ui/hero-highlight";
 import { api, ApiError, type JobPosting } from "@/lib/api";
-import { 
-  ArrowRight, 
-  Laptop, 
-  Heart, 
-  GraduationCap, 
-  Clock, 
-  Globe, 
+import {
+  ArrowRight,
+  Laptop,
+  Heart,
+  GraduationCap,
+  Clock,
+  Globe,
   Building2,
   Cpu,
   Users,
@@ -22,7 +22,9 @@ import {
   UploadCloud,
   FileText,
   Send,
-  Loader2
+  Loader2,
+  Banknote,
+  Calendar,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -72,109 +74,6 @@ const perks = [
   }
 ];
 
-const jobs = [
-  {
-    id: 1,
-    title: "Lead AI Engineer",
-    department: "Engineering",
-    location: "Remote",
-    type: "Full-Time",
-    description: "Drive the architecture of our core LLM integration systems and scalable machine learning infrastructure.",
-    requirements: [
-      "5+ years of experience in Software Engineering, with a focus on AI/ML.",
-      "Deep expertise in Python, PyTorch, or TensorFlow.",
-      "Experience optimizing, fine-tuning, and deploying Large Language Models (LLMs) in production.",
-      "Strong understanding of vector databases, embeddings, and RAG architectures."
-    ],
-    responsibilities: [
-      "Lead the design and development of advanced agentic autonomous systems.",
-      "Collaborate with the Product team to integrate intelligent features into our core SaaS platforms.",
-      "Mentor and guide junior engineers in best practices for AI deployment.",
-      "Ensure robust scalability, low-latency inferencing, and high availability of model endpoints."
-    ]
-  },
-  {
-    id: 2,
-    title: "Senior Full Stack App Developer",
-    department: "Engineering",
-    location: "Remote (EU/US)",
-    type: "Full-Time",
-    description: "Build robust, high-performance web applications using Next.js, React, and Python microservices.",
-    requirements: [
-      "5+ years of experience building modern, full-stack web applications.",
-      "Deep expertise in Next.js (App Router), React, and TypeScript.",
-      "Strong experience developing and integrating robust RESTful and GraphQL APIs.",
-      "Familiarity with Tailwind CSS, Framer Motion, and Aceternity UI frameworks."
-    ],
-    responsibilities: [
-      "Develop end-to-end features for large scale enterprise software systems.",
-      "Ensure extreme pixel-perfection and high-fidelity animations on client-side interfaces.",
-      "Architect and optimize high-throughput server backends.",
-      "Review code, participate in sprint planning, and drive engineering excellence."
-    ]
-  },
-  {
-    id: 3,
-    title: "Product Designer (UI/UX)",
-    department: "Design",
-    location: "Onsite / Hybrid",
-    type: "Full-Time",
-    description: "Craft beautiful, intuitive SaaS interfaces and highly engaging interactive user journeys.",
-    requirements: [
-      "4+ years of experience designing complex web apps and B2B SaaS platforms.",
-      "Incredible portfolio demonstrating high-end visual design and interaction details.",
-      "Expertise in Figma, including components, variants, and auto-layout manipulation.",
-      "Strong understanding of CSS capabilities and modern web constraints."
-    ],
-    responsibilities: [
-      "Translate highly technical workflows into smooth, beautiful, frictionless user experiences.",
-      "Collaborate seamlessly with frontend engineers to bring your designs to life.",
-      "Build and maintain a scalable design system for enterprise application tiers.",
-      "Conduct user research and iterate relentlessly based on product analytics."
-    ]
-  },
-  {
-    id: 4,
-    title: "DevOps & Cloud Architect",
-    department: "Infrastructure",
-    location: "Remote",
-    type: "Full-Time",
-    description: "Design and maintain highly secure, resilient cloud environments spanning AWS and GCP.",
-    requirements: [
-      "6+ years experience managing highly complex cloud environments (AWS/GCP/Azure).",
-      "Expertise in Kubernetes (EKS/GKE), Docker, and container orchestration.",
-      "Strong background in Terraform, Pulumi, or other Infrastructure as Code paradigms.",
-      "Excellent scripting capabilities (Python, Bash, or Go)."
-    ],
-    responsibilities: [
-      "Design zero-downtime deployment pipelines for microservice arrays.",
-      "Ensure robust cybersecurity, IAM policies, and infrastructure hardening.",
-      "Monitor global system health and optimize enterprise-tier compute spending.",
-      "Respond to infrastructure incidents and create foolproof auto-recovery systems."
-    ]
-  },
-  {
-    id: 5,
-    title: "Software Engineering Intern",
-    department: "Engineering",
-    location: "Remote",
-    type: "Internship",
-    description: "Join us this summer to contribute to real-world impactful enterprise applications and scale.",
-    requirements: [
-      "Currently pursuing a BS/MS in Computer Science or a related technical field.",
-      "Strong understanding of fundamental computer science concepts (Data Structures, Algorithms).",
-      "Familiarity with React or Node.js through personal or academic projects.",
-      "High agency and an intense passion for learning modern technologies quickly."
-    ],
-    responsibilities: [
-      "Write, test, and deploy code for active internal products or client-facing features.",
-      "Work closely with a dedicated mentor to improve architecture skills.",
-      "Participate actively in code reviews and agile rituals.",
-      "Deliver an end-to-end capstone project by the end of your internship."
-    ]
-  }
-];
-
 const processSteps = [
   { step: "01", title: "Application Review", desc: "Submit your resume. Our team thoroughly reviews applications to find strong alignments with our company goals." },
   { step: "02", title: "Initial Screen", desc: "A brief cultural and high-level technical chat with our hiring manager to ensure mutual fit." },
@@ -184,28 +83,34 @@ const processSteps = [
 
 // --- Components ---
 
-type CareerJob = Omit<JobPosting, "id" | "employment_type" | "is_active"> & {
-  id: string | number;
-  employment_type?: string;
-  type?: string;
-  is_active?: boolean;
-};
-
-const JobCard = ({ job, onClick }: { job: CareerJob; onClick: () => void }) => (
+const JobCard = ({ job, onClick }: { job: JobPosting; onClick: () => void }) => (
   <div onClick={onClick} className="group cursor-pointer relative bg-white border border-slate-200 hover:border-[#00B4D8]/50 p-8 rounded-[1.5rem] shadow-sm hover:shadow-2xl hover:shadow-[#00B4D8]/10 transition-all duration-500 overflow-hidden flex flex-col md:flex-row md:items-center justify-between gap-6">
     <div className="absolute inset-0 bg-gradient-to-r from-transparent via-transparent to-[#00B4D8]/5 opacity-0 group-hover:opacity-100 transition-opacity duration-700 pointer-events-none"></div>
     
     <div className="flex-1 relative z-10">
       <div className="flex flex-wrap items-center gap-3 mb-4">
         <span className="px-3 py-1 bg-slate-100 text-slate-600 text-xs font-bold uppercase tracking-wider rounded-full group-hover:bg-[#00B4D8]/10 group-hover:text-[#00B4D8] transition-colors">
-          {job.department}
+          {job.category || job.department}
         </span>
         <span className="flex items-center gap-1.5 text-sm text-slate-500 font-medium">
+          <Building2 className="w-4 h-4" /> {job.company || "AivonTech"}
+        </span>
+        <span className="flex items-center gap-1.5 text-sm text-slate-500 font-medium border-l border-slate-200 pl-3">
           <Globe className="w-4 h-4" /> {job.location}
         </span>
         <span className="flex items-center gap-1.5 text-sm text-slate-500 font-medium border-l border-slate-200 pl-3">
-          <Briefcase className="w-4 h-4" /> {job.employment_type || job.type}
+          <Briefcase className="w-4 h-4" /> {job.type || job.employment_type}
         </span>
+        {job.salary && (
+          <span className="flex items-center gap-1.5 text-sm text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full font-semibold">
+            <Banknote className="w-3.5 h-3.5" /> {job.salary}
+          </span>
+        )}
+        {job.deadline && (
+          <span className="flex items-center gap-1.5 text-xs text-slate-500 font-medium">
+            <Calendar className="w-3.5 h-3.5" /> Apply by {new Date(job.deadline).toLocaleDateString()}
+          </span>
+        )}
       </div>
       <h3 className="text-2xl font-bold text-[#1A365D] mb-3 group-hover:text-[#00B4D8] transition-colors">
         {job.title}
@@ -216,7 +121,7 @@ const JobCard = ({ job, onClick }: { job: CareerJob; onClick: () => void }) => (
     </div>
 
     <div className="relative z-10 mt-4 md:mt-0">
-      <button className="inline-flex items-center px-6 py-3 bg-[#1A365D] group-hover:bg-[#00B4D8] text-white font-semibold rounded-full shadow-md group-hover:shadow-lg transition-all duration-300">
+      <button type="button" className="inline-flex items-center px-6 py-3 bg-[#1A365D] group-hover:bg-[#00B4D8] text-white font-semibold rounded-full shadow-md group-hover:shadow-lg transition-all duration-300">
         View Role <ArrowRight className="w-4 h-4 ml-2 group-hover:translate-x-1 transition-transform" />
       </button>
     </div>
@@ -225,9 +130,12 @@ const JobCard = ({ job, onClick }: { job: CareerJob; onClick: () => void }) => (
 
 
 export default function CareersPage() {
-  const [jobListings, setJobListings] = useState<CareerJob[]>(jobs);
-  const [selectedJob, setSelectedJob] = useState<CareerJob | null>(null);
+  const [jobListings, setJobListings] = useState<JobPosting[]>([]);
+  const [jobsLoading, setJobsLoading] = useState(true);
+  const [jobsError, setJobsError] = useState<string | null>(null);
+  const [selectedJob, setSelectedJob] = useState<JobPosting | null>(null);
   const [isApplying, setIsApplying] = useState(false);
+  const [isGeneralApply, setIsGeneralApply] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
   const [firstName, setFirstName] = useState("");
@@ -240,22 +148,28 @@ export default function CareersPage() {
   const [websiteHp, setWebsiteHp] = useState("");
   const [submitError, setSubmitError] = useState<string | null>(null);
 
-  useEffect(() => {
-    api.careers
-      .listJobs()
-      .then((res) => {
-        if (res.items.length > 0) {
-          setJobListings(res.items);
-        }
-      })
-      .catch(() => {
-        // Keep static fallback list if backend is offline
-      });
+  const loadOpenJobs = useCallback(async () => {
+    setJobsLoading(true);
+    setJobsError(null);
+    try {
+      const res = await api.careers.listJobs(1, 100);
+      setJobListings(res.items);
+    } catch (err) {
+      setJobsError(err instanceof ApiError ? err.message : "Failed to load open positions.");
+      setJobListings([]);
+    } finally {
+      setJobsLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    loadOpenJobs();
+  }, [loadOpenJobs]);
 
   const resetApplicationModal = () => {
     setSelectedJob(null);
     setIsApplying(false);
+    setIsGeneralApply(false);
     setIsSuccess(false);
     setSubmitError(null);
     setFirstName("");
@@ -268,10 +182,30 @@ export default function CareersPage() {
     setWebsiteHp("");
   };
 
+  const handleResumePick = (file: File | null) => {
+    setSubmitError(null);
+    if (!file) {
+      setResumeFile(null);
+      return;
+    }
+    const lower = file.name.toLowerCase();
+    if (!lower.endsWith(".pdf") && !lower.endsWith(".doc") && !lower.endsWith(".docx")) {
+      setSubmitError("Only PDF, DOC, or DOCX resume files are accepted.");
+      setResumeFile(null);
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setSubmitError("Resume file exceeds the 5 MB size limit.");
+      setResumeFile(null);
+      return;
+    }
+    setResumeFile(file);
+  };
+
   const handleApplicationSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!resumeFile) {
-      setSubmitError("Please upload your resume in PDF or DOCX format.");
+      setSubmitError("Please upload your resume in PDF, DOC, or DOCX format.");
       return;
     }
 
@@ -280,7 +214,7 @@ export default function CareersPage() {
 
     try {
       const formData = new FormData();
-      if (selectedJob?.id && typeof selectedJob.id === "string") {
+      if (selectedJob?.id && !isGeneralApply) {
         formData.append("job_id", selectedJob.id);
       }
       formData.append("first_name", firstName.trim());
@@ -444,11 +378,61 @@ export default function CareersPage() {
            </AnimatedSection>
 
            <div className="flex flex-col gap-6 max-w-5xl mx-auto">
-             {jobListings.map((job, idx) => (
-                <AnimatedSection key={job.id} delay={0.1 * idx}>
-                   <JobCard job={job} onClick={() => setSelectedJob(job)} />
-                </AnimatedSection>
-             ))}
+             {jobsLoading ? (
+               <div className="flex items-center justify-center py-16 text-slate-500 gap-3 bg-white rounded-3xl border border-slate-200">
+                 <Loader2 className="w-6 h-6 text-[#00B4D8] animate-spin" />
+                 <span className="font-medium">Loading open positions...</span>
+               </div>
+             ) : jobsError ? (
+               <div className="bg-rose-50 border border-rose-200 rounded-3xl p-8 text-center space-y-4">
+                 <p className="text-rose-700 font-semibold">{jobsError}</p>
+                 <button
+                   type="button"
+                   onClick={loadOpenJobs}
+                   className="px-6 py-2.5 rounded-full bg-[#1A365D] text-white text-sm font-bold hover:bg-[#00B4D8] transition-colors"
+                 >
+                   Try Again
+                 </button>
+               </div>
+             ) : jobListings.length === 0 ? (
+               <div className="bg-white border border-slate-200 rounded-3xl p-12 text-center space-y-4">
+                 <p className="text-xl font-bold text-[#1A365D]">No active roles available right now</p>
+                 <p className="text-slate-500 font-light max-w-md mx-auto">
+                   Check back soon or submit a general application and we will reach out when a matching role opens.
+                 </p>
+                 <button
+                   type="button"
+                   onClick={() => {
+                     setIsGeneralApply(true);
+                     setIsApplying(true);
+                     setSelectedJob({
+                       id: "",
+                       title: "General Application",
+                       company: "AivonTech",
+                       category: "General",
+                       department: "General",
+                       location: "Remote",
+                       type: "Full-Time",
+                       employment_type: "Full-Time",
+                       description: "Submit a general resume for future opportunities at AivonTech.",
+                       requirements: [],
+                       responsibilities: [],
+                       status: "active",
+                       is_active: true,
+                     });
+                   }}
+                   className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-[#1A365D] text-white font-bold hover:bg-[#00B4D8] transition-colors"
+                 >
+                   Submit General Application <ArrowRight className="w-4 h-4" />
+                 </button>
+               </div>
+             ) : (
+               jobListings.map((job, idx) => (
+                  <AnimatedSection key={job.id} delay={0.05 * idx}>
+                     <JobCard job={job} onClick={() => setSelectedJob(job)} />
+                  </AnimatedSection>
+               ))
+             )}
            </div>
         </div>
       </section>
@@ -603,8 +587,8 @@ export default function CareersPage() {
                          <label className="w-full border-2 border-dashed border-slate-200 bg-white hover:bg-slate-50 hover:border-[#00B4D8]/50 rounded-2xl p-8 flex flex-col items-center justify-center text-slate-400 hover:text-[#00B4D8] transition-all cursor-pointer group shadow-sm">
                             <input
                               type="file"
-                              accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                              onChange={(e) => setResumeFile(e.target.files?.[0] ?? null)}
+                              accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                              onChange={(e) => handleResumePick(e.target.files?.[0] ?? null)}
                               className="sr-only"
                             />
                             <UploadCloud className="w-8 h-8 mb-3 group-hover:scale-110 transition-transform" />
@@ -614,7 +598,7 @@ export default function CareersPage() {
                             <span className="text-xs font-light">
                               {resumeFile
                                 ? `${(resumeFile.size / 1024).toFixed(0)} KB`
-                                : "PDF, DOCX up to 5MB"}
+                                : "PDF, DOC, DOCX up to 5MB"}
                             </span>
                          </label>
                        </div>

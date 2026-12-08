@@ -242,7 +242,13 @@ def build_live_job_chunks(session: Session | None) -> list[KnowledgeChunk]:
         return _job_chunks_cache[1]
 
     jobs = session.exec(
-        select(JobPosting).where(JobPosting.is_active == True).order_by(JobPosting.created_at.asc())  # noqa: E712
+        select(JobPosting)
+        .where(
+            JobPosting.deleted_at.is_(None),
+            JobPosting.is_active == True,  # noqa: E712
+            JobPosting.status == "active",
+        )
+        .order_by(JobPosting.created_at.asc())
     ).all()
     if not jobs:
         _job_chunks_cache = (now, [])

@@ -21,6 +21,13 @@ class MessageResponse(BaseModel):
     message: str
 
 
+class ApiResponse(BaseModel, Generic[T]):
+    success: bool = True
+    message: str = "OK"
+    data: T | None = None
+    errors: Any = None
+
+
 class PaginatedResponse(BaseModel, Generic[T]):
     model_config = ConfigDict(from_attributes=True)
 

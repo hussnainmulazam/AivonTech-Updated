@@ -1,6 +1,6 @@
 """SQLModel table models package."""
 
-from app.models.careers import JobApplication, JobPosting
+from app.models.careers import JobApplication, JobApplicationFile, JobPosting
 from app.models.chat import ChatMessage, ChatSession
 from app.models.contact import ContactMessage
 from app.models.newsletter import NewsletterSubscriber
@@ -15,6 +15,7 @@ __all__ = [
     "NewsletterSubscriber",
     "JobPosting",
     "JobApplication",
+    "JobApplicationFile",
     "ChatSession",
     "ChatMessage",
 ]

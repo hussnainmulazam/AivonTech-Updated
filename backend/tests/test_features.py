@@ -205,5 +205,157 @@ def test_chat_sentinel_session_and_messages(client: TestClient, monkeypatch: pyt
     get_settings.cache_clear()
 
 
+def test_admin_jobs_applications_crud_soft_delete_and_security(
+    client: TestClient,
+    session,
+    admin_user: User,
+):
+    from sqlmodel import select
+    from app.models.careers import JobApplication, JobPosting
+
+    # 1. Unauthenticated access to admin routes -> 401 with {success:false, message, data:null, errors}
+    unauth = client.get("/api/v1/admin/overview")
+    assert unauth.status_code == 401
+    assert unauth.json()["success"] is False
+
+    # Normal user -> 403
+    client.post(
+        "/api/v1/auth/signup",
+        json={"email": "applicant@example.com", "name": "Normal Applicant", "password": "Applicant!123"},
+    )
+    assert client.get("/api/v1/admin/jobs").status_code == 403
+    assert client.post("/api/v1/admin/jobs", json={"title": "Blocked"}).status_code == 403
+    client.post("/api/v1/auth/logout")
+
+    # 2. Admin login + invalid payload check
+    _login(client, "admin@aivontech.com", "AdminPass!123")
+    bad_job = client.post("/api/v1/admin/jobs", json={"title": ""})
+    assert bad_job.status_code == 422
+    assert bad_job.json()["success"] is False
+
+    # 3. Create active job in Admin API -> DB row exists & public /careers/jobs shows it
+    create_res = client.post(
+        "/api/v1/admin/jobs",
+        json={
+            "title": "Principal RAG Architect",
+            "company": "AIvonTech Lab",
+            "location": "Remote",
+            "type": "Full-Time",
+            "salary": "$140k - $175k",
+            "category": "AI Systems",
+            "description": "Architect production multi-agent RAG workflows using FastAPI and Postgres.",
+            "requirements": ["Python", "FastAPI", "PostgreSQL"],
+            "deadline": "2027-06-30T23:59:59Z",
+            "status": "active",
+        },
+    )
+    assert create_res.status_code == 201
+    created_body = create_res.json()
+    assert created_body["success"] is True
+    job_id = created_body["data"]["id"]
+
+    db_job = session.get(JobPosting, __import__("uuid").UUID(job_id))
+    assert db_job is not None
+    assert db_job.salary == "$140k - $175k"
+    assert db_job.status == "active"
+
+    public_jobs = client.get("/api/v1/careers/jobs").json()["items"]
+    assert any(j["id"] == job_id for j in public_jobs)
+
+    # 4. Edit job + toggle status -> DB & public /careers reflect changes
+    patch_res = client.patch(
+        f"/api/v1/admin/jobs/{job_id}",
+        json={"title": "Principal Agentic Architect", "salary": "$160k - $190k"},
+    )
+    assert patch_res.status_code == 200
+    assert patch_res.json()["data"]["title"] == "Principal Agentic Architect"
+
+    toggle_closed = client.patch(f"/api/v1/admin/jobs/{job_id}/toggle-status")
+    assert toggle_closed.status_code == 200
+    assert toggle_closed.json()["data"]["status"] == "closed"
+    assert not any(j["id"] == job_id for j in client.get("/api/v1/careers/jobs").json()["items"])
+
+    toggle_open = client.patch(f"/api/v1/admin/jobs/{job_id}/toggle-status")
+    assert toggle_open.status_code == 200
+    assert toggle_open.json()["data"]["status"] == "active"
+    assert any(j["id"] == job_id for j in client.get("/api/v1/careers/jobs").json()["items"])
+
+    # 5. Apply to that job as a normal user (also test .doc OLE2 upload + filename sanitization)
+    client.post("/api/v1/auth/logout")
+    _login(client, "applicant@example.com", "Applicant!123")
+    apply_res = client.post(
+        "/api/v1/careers/applications",
+        data={
+            "job_id": job_id,
+            "first_name": "=FormulaInject",
+            "last_name": "Candidate",
+            "email": "applicant@example.com",
+            "phone": "+923704570873",
+            "cover_letter": "Excited to build enterprise RAG.",
+        },
+        files={
+            "resume": (
+                "../../my resume (final).doc",
+                b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1mock-doc-content",
+                "application/msword",
+            )
+        },
+    )
+    assert apply_res.status_code == 201
+    app_id = apply_res.json()["id"]
+    assert apply_res.json()["resume_filename"] == "my_resume_final.doc"
+    assert apply_res.json()["status"] == "pending"
+
+    # 6. Admin searches, filters, inspects detail, updates status+notes, downloads resume, exports CSV
+    client.post("/api/v1/auth/logout")
+    _login(client, "admin@aivontech.com", "AdminPass!123")
+
+    apps_res = client.get(f"/api/v1/admin/applications?job_id={job_id}&search=Candidate")
+    assert apps_res.status_code == 200
+    apps_data = apps_res.json()["data"]
+    assert apps_data["total"] == 1
+    assert apps_data["items"][0]["job_title"] == "Principal Agentic Architect"
+
+    upd_app = client.patch(
+        f"/api/v1/admin/applications/{app_id}",
+        json={"status": "Shortlisted", "admin_notes": "Strong RAG background"},
+    )
+    assert upd_app.status_code == 200
+    assert upd_app.json()["data"]["status"] == "shortlisted"
+    assert upd_app.json()["data"]["admin_notes"] == "Strong RAG background"
+
+    db_app = session.exec(select(JobApplication).where(JobApplication.id == __import__("uuid").UUID(app_id))).first()
+    assert db_app is not None
+    assert db_app.status == "shortlisted"
+
+    overview = client.get("/api/v1/admin/overview").json()["data"]
+    assert overview["applications_by_status"]["shortlisted"] == 1
+
+    resume_res = client.get(f"/api/v1/admin/applications/{app_id}/resume?inline=true")
+    assert resume_res.status_code == 200
+    assert resume_res.content.startswith(b"\xd0\xcf\x11\xe0")
+
+    csv_res = client.get(f"/api/v1/admin/applications/export?job_id={job_id}")
+    assert csv_res.status_code == 200
+    assert "'=FormulaInject Candidate" in csv_res.text
+
+    # 7. Soft-delete job -> deleted_at set, hidden from admin & public jobs, application still preserved
+    del_res = client.delete(f"/api/v1/admin/jobs/{job_id}")
+    assert del_res.status_code == 200
+    assert del_res.json()["success"] is True
+
+    session.expire_all()
+    deleted_db_job = session.get(JobPosting, __import__("uuid").UUID(job_id))
+    assert deleted_db_job is not None and deleted_db_job.deleted_at is not None
+
+    assert not any(j["id"] == job_id for j in client.get("/api/v1/admin/jobs").json()["data"]["items"])
+    assert not any(j["id"] == job_id for j in client.get("/api/v1/careers/jobs").json()["items"])
+
+    preserved_apps = client.get(f"/api/v1/admin/applications?job_id={job_id}").json()["data"]
+    assert preserved_apps["total"] == 1
+    assert preserved_apps["items"][0]["job_title"] == "Principal Agentic Architect"
+
+
+
 async def _none_async():
     return None

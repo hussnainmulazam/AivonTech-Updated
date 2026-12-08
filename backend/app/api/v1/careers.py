@@ -1,74 +1,96 @@
-"""Careers router: open job postings and candidate applications with resume upload."""
+"""Careers router: public job postings, validated candidate applications, and resume downloads."""
 
 import math
-from pathlib import Path
+from urllib.parse import quote
 import uuid
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile, status
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, status, UploadFile
 from pydantic import EmailStr, TypeAdapter, ValidationError
 from sqlmodel import Session, func, select
 
 from app.core.deps import get_current_user, get_optional_user, require_role
 from app.core.rate_limit import limiter
 from app.db.session import get_session
-from app.models.careers import JobApplication, JobPosting
-from app.models.user import User, utcnow
+from app.models.careers import JobApplication, JobApplicationFile, JobPosting
+from app.models.user import User
 from app.schemas.careers import (
     JobApplicationResponse,
     JobApplicationStatusUpdate,
     JobPostingCreate,
     JobPostingResponse,
     JobPostingUpdate,
+    sanitize_text,
 )
 from app.schemas.common import MessageResponse, PaginatedResponse
-from app.services.rag_service import invalidate_job_chunks_cache
-from app.services.storage import save_resume_upload
+from app.services.careers_service import (
+    create_job_posting,
+    get_job_or_404,
+    list_admin_applications,
+    list_jobs,
+    serialize_application,
+    serialize_job,
+    soft_delete_job_posting,
+    update_application_admin,
+    update_job_posting,
+)
+from app.services.storage import load_resume_bytes, save_resume_upload
 
 router = APIRouter(prefix="/careers", tags=["careers"])
 _email_adapter = TypeAdapter(EmailStr)
 
 
+def _stream_resume_response(
+    session: Session,
+    application: JobApplication,
+    *,
+    inline: bool = False,
+) -> Response:
+    """Return PDF/DOC/DOCX bytes with safe Content-Disposition headers."""
+    data = load_resume_bytes(session, application)
+    if data is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Resume file not found.")
+
+    disposition = "inline" if inline else "attachment"
+    encoded_name = quote(application.resume_filename)
+    headers = {
+        "Content-Disposition": f"{disposition}; filename=\"{application.resume_filename}\"; filename*=UTF-8''{encoded_name}",
+        "X-Content-Type-Options": "nosniff",
+    }
+    return Response(content=data, media_type=application.resume_mime_type, headers=headers)
+
+
 @router.get("/jobs", response_model=PaginatedResponse[JobPostingResponse])
-def list_jobs(
+def list_public_jobs(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
     department: str | None = Query(default=None),
+    category: str | None = Query(default=None),
     include_inactive: bool = Query(default=False),
     session: Session = Depends(get_session),
 ) -> PaginatedResponse[JobPostingResponse]:
-    """List open job postings (paginated)."""
-    query = select(JobPosting)
-    count_query = select(func.count()).select_from(JobPosting)
-    if not include_inactive:
-        query = query.where(JobPosting.is_active == True)  # noqa: E712
-        count_query = count_query.where(JobPosting.is_active == True)  # noqa: E712
-    if department:
-        query = query.where(JobPosting.department == department)
-        count_query = count_query.where(JobPosting.department == department)
-
-    total = session.exec(count_query).one()
-    offset = (page - 1) * page_size
-    jobs = session.exec(
-        query.order_by(JobPosting.created_at.asc()).offset(offset).limit(page_size)
-    ).all()
-    total_pages = max(1, math.ceil(total / page_size)) if total else 1
-    return PaginatedResponse(
-        items=[JobPostingResponse.model_validate(j) for j in jobs],
-        total=total,
+    """List open job postings (paginated, excluding soft-deleted records)."""
+    data = list_jobs(
+        session,
         page=page,
         page_size=page_size,
-        total_pages=total_pages,
+        department=department,
+        category=category,
+        include_inactive=include_inactive,
+    )
+    return PaginatedResponse(
+        items=data.items,
+        total=data.total,
+        page=data.page,
+        page_size=data.page_size,
+        total_pages=data.total_pages,
     )
 
 
 @router.get("/jobs/{job_id}", response_model=JobPostingResponse)
 def get_job(job_id: uuid.UUID, session: Session = Depends(get_session)) -> JobPostingResponse:
-    """Get a single job posting by ID."""
-    job = session.get(JobPosting, job_id)
-    if not job:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job posting not found.")
-    return JobPostingResponse.model_validate(job)
+    """Get a single non-deleted job posting by ID."""
+    job = get_job_or_404(session, job_id)
+    return serialize_job(job)
 
 
 @router.post("/jobs", response_model=JobPostingResponse, status_code=status.HTTP_201_CREATED)
@@ -78,12 +100,7 @@ def create_job(
     session: Session = Depends(get_session),
 ) -> JobPostingResponse:
     """Admin-only creation of a job posting."""
-    job = JobPosting(**payload.model_dump())
-    session.add(job)
-    session.commit()
-    session.refresh(job)
-    invalidate_job_chunks_cache()
-    return JobPostingResponse.model_validate(job)
+    return create_job_posting(session, payload)
 
 
 @router.patch("/jobs/{job_id}", response_model=JobPostingResponse)
@@ -94,17 +111,7 @@ def update_job(
     session: Session = Depends(get_session),
 ) -> JobPostingResponse:
     """Admin-only update of a job posting."""
-    job = session.get(JobPosting, job_id)
-    if not job:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job posting not found.")
-    for field, value in payload.model_dump(exclude_unset=True).items():
-        setattr(job, field, value)
-    job.updated_at = utcnow()
-    session.add(job)
-    session.commit()
-    session.refresh(job)
-    invalidate_job_chunks_cache()
-    return JobPostingResponse.model_validate(job)
+    return update_job_posting(session, job_id=job_id, payload=payload)
 
 
 @router.delete("/jobs/{job_id}", response_model=MessageResponse)
@@ -113,13 +120,8 @@ def delete_job(
     _: User = Depends(require_role("admin")),
     session: Session = Depends(get_session),
 ) -> MessageResponse:
-    """Admin-only deletion of a job posting."""
-    job = session.get(JobPosting, job_id)
-    if not job:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job posting not found.")
-    session.delete(job)
-    session.commit()
-    invalidate_job_chunks_cache()
+    """Admin-only soft deletion of a job posting (preserves linked applications)."""
+    soft_delete_job_posting(session, job_id=job_id)
     return MessageResponse(message="Job posting deleted.")
 
 
@@ -139,11 +141,19 @@ async def submit_job_application(
     session: Session = Depends(get_session),
     current_user: User | None = Depends(get_optional_user),
 ) -> JobApplicationResponse:
-    """Submit a job application with PDF/DOCX resume upload (rate-limited + honeypot)."""
+    """Submit a job application with PDF/DOC/DOCX resume upload (rate-limited + honeypot)."""
     if website_hp:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid form submission.",
+        )
+
+    clean_first = sanitize_text(first_name) or ""
+    clean_last = sanitize_text(last_name) or ""
+    if not clean_first or not clean_last:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="First and last name are required.",
         )
 
     try:
@@ -155,6 +165,7 @@ async def submit_job_application(
         ) from exc
 
     parsed_job_id: uuid.UUID | None = None
+    snapshot_title = "General Application"
     if job_id and job_id.strip():
         try:
             parsed_job_id = uuid.UUID(job_id.strip())
@@ -164,11 +175,12 @@ async def submit_job_application(
                 detail="Invalid job_id format.",
             ) from exc
         job = session.get(JobPosting, parsed_job_id)
-        if not job or not job.is_active:
+        if not job or job.deleted_at is not None or not job.is_active or job.status != "active":
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Selected job posting is no longer available.",
             )
+        snapshot_title = job.title
 
     clean_portfolio = portfolio_url.strip() if portfolio_url and portfolio_url.strip() else None
     if clean_portfolio and not (clean_portfolio.startswith("https://") or clean_portfolio.startswith("http://")):
@@ -177,27 +189,31 @@ async def submit_job_application(
             detail="LinkedIn / Portfolio URL must start with http:// or https://.",
         )
 
-    filename, stored_path, mime_type, size_bytes = await save_resume_upload(resume)
+    filename, stored_path, mime_type, size_bytes, raw_bytes = await save_resume_upload(resume)
 
     application = JobApplication(
         job_id=parsed_job_id,
+        job_title_snapshot=snapshot_title,
         user_id=current_user.id if current_user else None,
-        first_name=first_name.strip(),
-        last_name=last_name.strip(),
+        first_name=clean_first,
+        last_name=clean_last,
         email=normalized_email,
-        phone=phone.strip() if phone and phone.strip() else None,
+        phone=sanitize_text(phone) if phone and phone.strip() else None,
         portfolio_url=clean_portfolio,
-        cover_letter=cover_letter.strip() if cover_letter and cover_letter.strip() else None,
+        cover_letter=sanitize_text(cover_letter) if cover_letter and cover_letter.strip() else None,
         resume_filename=filename,
         resume_path=stored_path,
         resume_mime_type=mime_type,
         resume_size_bytes=size_bytes,
-        status="submitted",
+        status="pending",
     )
     session.add(application)
+    session.flush()
+
+    session.add(JobApplicationFile(application_id=application.id, content=raw_bytes))
     session.commit()
     session.refresh(application)
-    return JobApplicationResponse.model_validate(application)
+    return serialize_application(application, job_title_override=snapshot_title)
 
 
 @router.get("/applications/me", response_model=PaginatedResponse[JobApplicationResponse])
@@ -211,10 +227,11 @@ def list_my_applications(
     condition = (JobApplication.user_id == current_user.id) | (
         JobApplication.email == current_user.email
     )
-    total = session.exec(select(func.count()).select_from(JobApplication).where(condition)).one()
+    total = int(session.exec(select(func.count()).select_from(JobApplication).where(condition)).one())
     offset = (page - 1) * page_size
     rows = session.exec(
-        select(JobApplication)
+        select(JobApplication, JobPosting.title)
+        .outerjoin(JobPosting, JobApplication.job_id == JobPosting.id)
         .where(condition)
         .order_by(JobApplication.created_at.desc())
         .offset(offset)
@@ -222,7 +239,7 @@ def list_my_applications(
     ).all()
     total_pages = max(1, math.ceil(total / page_size)) if total else 1
     return PaginatedResponse(
-        items=[JobApplicationResponse.model_validate(row) for row in rows],
+        items=[serialize_application(row, job_title_override=title) for row, title in rows],
         total=total,
         page=page,
         page_size=page_size,
@@ -239,24 +256,18 @@ def list_all_applications(
     session: Session = Depends(get_session),
 ) -> PaginatedResponse[JobApplicationResponse]:
     """Admin-only paginated list of all candidate applications."""
-    query = select(JobApplication)
-    count_query = select(func.count()).select_from(JobApplication)
-    if status_filter:
-        query = query.where(JobApplication.status == status_filter)
-        count_query = count_query.where(JobApplication.status == status_filter)
-
-    total = session.exec(count_query).one()
-    offset = (page - 1) * page_size
-    rows = session.exec(
-        query.order_by(JobApplication.created_at.desc()).offset(offset).limit(page_size)
-    ).all()
-    total_pages = max(1, math.ceil(total / page_size)) if total else 1
-    return PaginatedResponse(
-        items=[JobApplicationResponse.model_validate(row) for row in rows],
-        total=total,
+    data = list_admin_applications(
+        session,
         page=page,
         page_size=page_size,
-        total_pages=total_pages,
+        status_filter=status_filter,
+    )
+    return PaginatedResponse(
+        items=data.items,
+        total=data.total,
+        page=data.page,
+        page_size=data.page_size,
+        total_pages=data.total_pages,
     )
 
 
@@ -267,33 +278,19 @@ def update_application_status(
     _: User = Depends(require_role("admin")),
     session: Session = Depends(get_session),
 ) -> JobApplicationResponse:
-    """Admin-only update of a job application's review status."""
-    application = session.get(JobApplication, application_id)
-    if not application:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Application not found.")
-    application.status = payload.status
-    application.updated_at = utcnow()
-    session.add(application)
-    session.commit()
-    session.refresh(application)
-    return JobApplicationResponse.model_validate(application)
+    """Admin-only update of a job application's review status or notes."""
+    return update_application_admin(session, application_id=application_id, payload=payload)
 
 
 @router.get("/applications/{application_id}/resume")
 def download_application_resume(
     application_id: uuid.UUID,
+    inline: bool = Query(default=False),
     _: User = Depends(require_role("admin")),
     session: Session = Depends(get_session),
-) -> FileResponse:
-    """Admin-only endpoint to download a candidate's uploaded resume."""
+) -> Response:
+    """Admin-only endpoint to download or preview a candidate's uploaded resume."""
     application = session.get(JobApplication, application_id)
     if not application:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Application not found.")
-    path = Path(application.resume_path)
-    if not path.is_file():
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Resume file not found.")
-    return FileResponse(
-        path=path,
-        media_type=application.resume_mime_type,
-        filename=application.resume_filename,
-    )
+    return _stream_resume_response(session, application, inline=inline)

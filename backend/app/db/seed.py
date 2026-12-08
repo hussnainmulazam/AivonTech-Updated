@@ -114,7 +114,14 @@ def seed_initial_jobs(session: Session) -> int:
         return 0
 
     for item in DEFAULT_JOBS:
-        session.add(JobPosting(**item))
+        row = {
+            "company": "AivonTech",
+            "category": item["department"],
+            "status": "active",
+            "is_active": True,
+            **item,
+        }
+        session.add(JobPosting(**row))
     session.commit()
     logger.info("Seeded %d initial job postings.", len(DEFAULT_JOBS))
     return len(DEFAULT_JOBS)

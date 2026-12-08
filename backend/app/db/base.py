@@ -7,6 +7,7 @@ from app.models import (  # noqa: F401
     ChatSession,
     ContactMessage,
     JobApplication,
+    JobApplicationFile,
     JobPosting,
     NewsletterSubscriber,
     OAuthAccount,

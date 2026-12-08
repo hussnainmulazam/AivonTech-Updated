@@ -78,7 +78,13 @@ class RequestSizeLimitMiddleware:
 
 
 def _error_payload(code: str, message: str, details: object = None) -> dict:
-    return {"error": {"code": code, "message": message, "details": details}}
+    return {
+        "success": False,
+        "message": message,
+        "data": None,
+        "errors": details,
+        "error": {"code": code, "message": message, "details": details},
+    }
 
 
 @asynccontextmanager

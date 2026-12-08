@@ -88,23 +88,35 @@ export interface NewsletterSubscriber {
 export interface JobPosting {
   id: string;
   title: string;
+  company: string;
+  category: string;
   department: string;
   location: string;
+  type: string;
   employment_type: string;
+  salary?: string | null;
   description: string;
   requirements: string[];
   responsibilities: string[];
+  deadline?: string | null;
+  status: "draft" | "active" | "closed";
   is_active: boolean;
+  deleted_at?: string | null;
+  applications_count?: number;
   created_at?: string;
   updated_at?: string;
 }
 
+export type ApplicationStatus = "pending" | "reviewed" | "shortlisted" | "rejected" | "hired";
+
 export interface JobApplicationRecord {
   id: string;
   job_id?: string | null;
+  job_title: string;
   user_id?: string | null;
   first_name: string;
   last_name: string;
+  applicant_name: string;
   email: string;
   phone?: string | null;
   portfolio_url?: string | null;
@@ -112,9 +124,51 @@ export interface JobApplicationRecord {
   resume_filename: string;
   resume_mime_type: string;
   resume_size_bytes: number;
-  status: "submitted" | "reviewing" | "interview" | "rejected" | "offered";
+  status: ApplicationStatus;
+  admin_notes?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface ApiEnvelope<T> {
+  success: boolean;
+  message: string;
+  data: T;
+  errors?: ApiErrorDetail[] | string | null;
+}
+
+export interface JobCreatePayload {
+  title: string;
+  company: string;
+  location: string;
+  type: string;
+  salary?: string | null;
+  category: string;
+  description: string;
+  requirements: string[];
+  responsibilities?: string[];
+  deadline?: string | null;
+  status: "draft" | "active" | "closed";
+}
+
+export interface AdminOverviewData {
+  users_count: number;
+  contacts_count: number;
+  subscribers_count: number;
+  jobs_total: number;
+  jobs_by_status: Record<string, number>;
+  applications_total: number;
+  applications_by_status: Record<string, number>;
+  top_jobs: JobPosting[];
+}
+
+export interface AdminApplicationsListData {
+  items: JobApplicationRecord[];
+  total: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+  status_counts: Record<string, number>;
 }
 
 interface ChatMessageRecord {
@@ -170,6 +224,15 @@ async function refreshAccessToken(): Promise<boolean> {
 async function parseErrorResponse(res: Response): Promise<ApiError> {
   try {
     const data = await res.json();
+    if (data?.success === false) {
+      const details = data.errors ?? data?.error?.details;
+      let msg = data.message || data?.error?.message || "Request failed.";
+      if (Array.isArray(details) && details.length > 0 && details[0]?.message) {
+        const firstField = details[0]?.field ? `${details[0].field}: ` : "";
+        msg = `${firstField}${details[0].message}`;
+      }
+      return new ApiError(res.status, msg, data?.error?.code || "api_error", details);
+    }
     if (data?.error) {
       return new ApiError(
         res.status,
@@ -360,6 +423,88 @@ export const api = {
         body: JSON.stringify({ status }),
       }),
     resumeDownloadUrl: (id: string) => `${API_BASE}/careers/applications/${id}/resume`,
+  },
+  admin: {
+    overview: () => apiFetch<ApiEnvelope<AdminOverviewData>>("/admin/overview"),
+    listJobs: (params: { page?: number; pageSize?: number; search?: string; status?: string; category?: string } = {}) => {
+      const sp = new URLSearchParams();
+      sp.set("page", String(params.page ?? 1));
+      sp.set("page_size", String(params.pageSize ?? 20));
+      if (params.search?.trim()) sp.set("search", params.search.trim());
+      if (params.status) sp.set("status", params.status);
+      if (params.category) sp.set("category", params.category);
+      return apiFetch<ApiEnvelope<PaginatedResponse<JobPosting>>>(`/admin/jobs?${sp.toString()}`);
+    },
+    createJob: (payload: JobCreatePayload) =>
+      apiFetch<ApiEnvelope<JobPosting>>("/admin/jobs", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+    updateJob: (id: string, payload: Partial<JobCreatePayload>) =>
+      apiFetch<ApiEnvelope<JobPosting>>(`/admin/jobs/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      }),
+    toggleJobStatus: (id: string) =>
+      apiFetch<ApiEnvelope<JobPosting>>(`/admin/jobs/${id}/toggle-status`, {
+        method: "PATCH",
+      }),
+    deleteJob: (id: string) =>
+      apiFetch<ApiEnvelope<{ id: string; deleted_at: string; preserved_applications: number }>>(
+        `/admin/jobs/${id}`,
+        { method: "DELETE" },
+      ),
+    listApplications: (params: {
+      page?: number;
+      pageSize?: number;
+      search?: string;
+      jobId?: string;
+      status?: string;
+      dateFrom?: string;
+      dateTo?: string;
+      sortBy?: string;
+      sortDir?: "asc" | "desc";
+    } = {}) => {
+      const sp = new URLSearchParams();
+      sp.set("page", String(params.page ?? 1));
+      sp.set("page_size", String(params.pageSize ?? 15));
+      if (params.search?.trim()) sp.set("search", params.search.trim());
+      if (params.jobId) sp.set("job_id", params.jobId);
+      if (params.status) sp.set("status", params.status);
+      if (params.dateFrom) sp.set("date_from", params.dateFrom);
+      if (params.dateTo) sp.set("date_to", params.dateTo);
+      if (params.sortBy) sp.set("sort_by", params.sortBy);
+      if (params.sortDir) sp.set("sort_dir", params.sortDir);
+      return apiFetch<ApiEnvelope<AdminApplicationsListData>>(`/admin/applications?${sp.toString()}`);
+    },
+    getApplication: (id: string) =>
+      apiFetch<ApiEnvelope<JobApplicationRecord>>(`/admin/applications/${id}`),
+    updateApplication: (
+      id: string,
+      payload: { status?: JobApplicationRecord["status"]; admin_notes?: string | null },
+    ) =>
+      apiFetch<ApiEnvelope<JobApplicationRecord>>(`/admin/applications/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      }),
+    exportApplicationsCsvUrl: (params: {
+      search?: string;
+      jobId?: string;
+      status?: string;
+      dateFrom?: string;
+      dateTo?: string;
+    } = {}) => {
+      const sp = new URLSearchParams();
+      if (params.search?.trim()) sp.set("search", params.search.trim());
+      if (params.jobId) sp.set("job_id", params.jobId);
+      if (params.status) sp.set("status", params.status);
+      if (params.dateFrom) sp.set("date_from", params.dateFrom);
+      if (params.dateTo) sp.set("date_to", params.dateTo);
+      const q = sp.toString();
+      return `${API_BASE}/admin/applications/export${q ? `?${q}` : ""}`;
+    },
+    resumeUrl: (id: string, inline = false) =>
+      `${API_BASE}/admin/applications/${id}/resume${inline ? "?inline=true" : ""}`,
   },
   chat: {
     sendMessage: (payload: { session_id?: string; message: string }) =>
